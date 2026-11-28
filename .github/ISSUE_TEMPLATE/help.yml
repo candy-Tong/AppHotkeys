@@ -1,0 +1,15 @@
+name: Usage question
+description: Get help configuring or using AppHotkeys.
+title: "[Help] "
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: Start with the [usage and troubleshooting guide](https://github.com/candy-Tong/AppHotkeys#troubleshooting-and-uninstalling).
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+      description: Include your macOS version and CPU if you are asking about setup or compatibility. For target questions, include the shortcut position and anonymized Dock order.
+    validations:
+      required: true

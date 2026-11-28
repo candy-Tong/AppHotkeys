@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement to the four Dock shortcuts or their controls.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation and where the current workflow gets in your way.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What behavior would help?
+      description: AppHotkeys follows the first four pinned Dock apps with Option 1–4. Describe how your suggestion improves that workflow.
+    validations:
+      required: true
