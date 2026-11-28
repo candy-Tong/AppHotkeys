@@ -2,22 +2,24 @@ import AppHotkeysCore
 import AppKit
 
 final class AppCoordinator: NSObject, NSApplicationDelegate {
+    private static let loginDefaultKey = "configuredDefaultLoginItem"
     private let store: SettingsStore
+    private let isIsolatedProfile: Bool
     private var settings = Settings()
     private var statuses: [Int: BindingStatus] = [:]
     private var statusItem: NSStatusItem?
     private var settingsWindow: SettingsWindow?
     private var dockTimer: Timer?
+    private var didOfferAccessibility = false
     private lazy var hotkeys = GlobalHotkeys { [weak self] position in
         self?.openDockPosition(position)
     }
 
     private(set) var configurationError: String?
+    private(set) var loginRegistrationError = false
     private(set) var dockApps: [URL] = []
     let bindings = DockShortcut.all
     var areShortcutsInstalled: Bool { settings.areShortcutsInstalled }
-    var isPaused: Bool { settings.isPaused }
-    var minimizesWindows: Bool { settings.minimizesWindows }
     var isAccessibilityTrusted: Bool { ApplicationIntegration.isAccessibilityTrusted }
     var loginStatus: LoginStatus { LoginIntegration.status }
 
@@ -25,6 +27,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let support = supportDirectory ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/AppHotkeys", isDirectory: true)
         self.store = SettingsStore(file: support.appendingPathComponent("settings.json"))
+        self.isIsolatedProfile = supportDirectory != nil
         super.init()
     }
 
@@ -32,17 +35,18 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         configureMenuBar()
         loadSettings()
         updateRegistrations()
+        enableDefaultLoginItemIfNeeded()
         let defaults = UserDefaults.standard
         if CommandLine.arguments.contains("--show-settings") {
-            showSettings()
+            showControlPanel()
         } else if !defaults.bool(forKey: "completedFirstLaunch") {
             defaults.set(true, forKey: "completedFirstLaunch")
-            showSettings()
+            showControlPanel()
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showSettings()
+        showControlPanel()
         return true
     }
 
@@ -58,7 +62,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     func status(for id: Int) -> BindingStatus {
-        areShortcutsInstalled ? statuses[id] ?? .paused : .uninstalled
+        areShortcutsInstalled ? statuses[id] ?? .unavailable : .uninstalled
     }
 
     func resolvedApp(for binding: DockShortcut) -> URL? {
@@ -68,41 +72,66 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private func openDockPosition(_ position: Int) {
         guard let shortcut = bindings.first(where: { $0.position == position }),
               let app = ApplicationIntegration.resolve(shortcut, dockApps: ApplicationIntegration.dockApps) else { return }
-        ApplicationIntegration.activate(app, minimizesWindows: minimizesWindows) { _ in }
-    }
-
-    func setPaused(_ paused: Bool) {
-        guard areShortcutsInstalled else { return }
-        var next = settings
-        next.isPaused = paused
-        do {
-            try commit(next)
-        } catch {
-            NSApp.presentError(error)
-            settingsWindow?.refresh()
-        }
+        ApplicationIntegration.activate(app, onAccessibilityNeeded: { [weak self] in
+            self?.offerAccessibilityIfNeeded()
+        }) { _ in }
     }
 
     func setShortcutsInstalled(_ installed: Bool) throws {
         var next = settings
         next.areShortcutsInstalled = installed
-        if installed { next.isPaused = false }
         try commit(next)
     }
 
-    func setMinimizesWindows(_ value: Bool) throws {
-        var next = settings
-        next.minimizesWindows = value
-        try commit(next)
+    func requestLoginStartup() throws {
+        guard !isIsolatedProfile else {
+            throw SettingsUnavailable(reason: "Login startup is unavailable for an isolated profile.")
+        }
+        switch loginStatus {
+        case .enabled:
+            return
+        case .requiresApproval, .manual:
+            LoginIntegration.openSettings()
+        case .disabled where loginRegistrationError:
+            LoginIntegration.openSettings()
+        case .disabled:
+            do {
+                try LoginIntegration.enable()
+                UserDefaults.standard.set(true, forKey: Self.loginDefaultKey)
+                if loginStatus == .requiresApproval { LoginIntegration.openSettings() }
+            } catch {
+                loginRegistrationError = true
+                LoginIntegration.openSettings()
+            }
+            settingsWindow?.refresh()
+        }
     }
 
-    func setLaunchAtLogin(_ enabled: Bool) throws {
-        try LoginIntegration.setEnabled(enabled)
-        settingsWindow?.refresh()
+    private func enableDefaultLoginItemIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard !isIsolatedProfile, !defaults.bool(forKey: Self.loginDefaultKey) else { return }
+        do {
+            if try LoginIntegration.enableByDefault() {
+                defaults.set(true, forKey: Self.loginDefaultKey)
+            }
+        } catch {
+            loginRegistrationError = true
+        }
     }
 
-    func openLoginSettings() { LoginIntegration.openSettings() }
-    func openAccessibilitySettings() { ApplicationIntegration.openAccessibilitySettings() }
+    func requestAccessibility() {
+        guard !isIsolatedProfile, !isAccessibilityTrusted else { return }
+        if didOfferAccessibility {
+            ApplicationIntegration.openAccessibilitySettings()
+        } else {
+            didOfferAccessibility = true
+            ApplicationIntegration.requestAccessibilityPrompt()
+        }
+    }
+
+    private func offerAccessibilityIfNeeded() {
+        if !didOfferAccessibility { requestAccessibility() }
+    }
 
     func refreshEnvironment() {
         if configurationError != nil { loadSettings() }
@@ -111,7 +140,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         settingsWindow?.refresh()
     }
 
-    @objc private func showSettings() {
+    @objc private func showControlPanel() {
         if settingsWindow == nil {
             let controller = SettingsWindow(coordinator: self)
             settingsWindow = controller
@@ -143,7 +172,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     private func refreshDockPreview() {
-        guard settingsWindow?.window?.isMiniaturized == false else { return }
+        guard settingsWindow?.window?.isVisible == true else { return }
         let latest = Array(ApplicationIntegration.dockApps.prefix(bindings.count))
         guard dockApps != latest else { return }
         dockApps = latest
@@ -152,12 +181,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     @objc private func settingsClosed(_ notification: Notification) { stopDockMonitoring() }
 
+    @objc private func hideControlPanel(_ sender: Any?) {
+        guard let window = settingsWindow?.window, window.isVisible else { return }
+        window.performClose(sender)
+    }
+
     private func stopDockMonitoring() {
         dockTimer?.invalidate()
         dockTimer = nil
     }
-
-    @objc private func togglePaused() { setPaused(!isPaused) }
 
     private func loadSettings() {
         do {
@@ -178,8 +210,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     private func updateRegistrations() {
-        if areShortcutsInstalled {
-            statuses = hotkeys.apply(paused: isPaused || configurationError != nil)
+        if areShortcutsInstalled, configurationError == nil {
+            statuses = hotkeys.registerAll()
         } else {
             hotkeys.stop()
             statuses.removeAll()
@@ -192,33 +224,38 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let menuBar = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "AppHotkeys Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "Control Panel…", action: #selector(showControlPanel), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit AppHotkeys", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         menuBar.addItem(appItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(hideControlPanel(_:)), keyEquivalent: "m").target = self
+        windowMenu.addItem(withTitle: "Close", action: #selector(hideControlPanel(_:)), keyEquivalent: "w").target = self
+        windowItem.submenu = windowMenu
+        menuBar.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
         NSApp.mainMenu = menuBar
     }
 
     private func updateMenuBar() {
         guard let item = statusItem else { return }
-        let inactive = !areShortcutsInstalled || isPaused || configurationError != nil
+        let inactive = !areShortcutsInstalled || configurationError != nil
         let label = inactive ? "AppHotkeys, shortcuts inactive" : "AppHotkeys"
-        let symbol = inactive ? "pause.circle" : "option"
+        let symbol = inactive ? "minus.circle" : "option"
         if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) {
             image.isTemplate = true
             item.button?.image = image
             item.button?.title = ""
         } else {
-            item.button?.title = inactive ? "Ⅱ" : "⌥"
+            item.button?.title = inactive ? "⊖" : "⌥"
         }
         item.button?.toolTip = label
         item.button?.setAccessibilityLabel(label)
         let menu = NSMenu()
-        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: "").target = self
-        if areShortcutsInstalled {
-            menu.addItem(withTitle: isPaused ? "Resume Shortcuts" : "Pause Shortcuts", action: #selector(togglePaused), keyEquivalent: "").target = self
-        }
+        menu.addItem(withTitle: "Control Panel…", action: #selector(showControlPanel), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit AppHotkeys", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
         item.menu = menu

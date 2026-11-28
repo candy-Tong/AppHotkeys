@@ -1,33 +1,40 @@
 import Foundation
 
 public struct Settings: Equatable, Codable {
-    public private(set) var schemaVersion = 1
-    public var isPaused: Bool
-    public var minimizesWindows: Bool
+    public let schemaVersion: Int
     public var areShortcutsInstalled: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, isPaused, minimizesWindows, areShortcutsInstalled
+        case schemaVersion, areShortcutsInstalled
     }
 
-    public init(isPaused: Bool = false, minimizesWindows: Bool = false, areShortcutsInstalled: Bool = true) {
-        self.isPaused = isPaused
-        self.minimizesWindows = minimizesWindows
+    private enum SchemaOneKeys: String, CodingKey {
+        case isPaused
+    }
+
+    public init(areShortcutsInstalled: Bool = true) {
+        self.schemaVersion = 2
         self.areShortcutsInstalled = areShortcutsInstalled
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        schemaVersion = try values.decode(Int.self, forKey: .schemaVersion)
-        isPaused = try values.decode(Bool.self, forKey: .isPaused)
-        minimizesWindows = try values.decode(Bool.self, forKey: .minimizesWindows)
-        areShortcutsInstalled = values.contains(.areShortcutsInstalled)
-            ? try values.decode(Bool.self, forKey: .areShortcutsInstalled)
-            : true
-    }
-
-    fileprivate func validate() throws {
-        guard schemaVersion == 1 else { throw SettingsError.unsupportedSchema(schemaVersion) }
+        let version = try values.decode(Int.self, forKey: .schemaVersion)
+        switch version {
+        case 1:
+            let schemaOne = try decoder.container(keyedBy: SchemaOneKeys.self)
+            let wasPaused = try schemaOne.decodeIfPresent(Bool.self, forKey: .isPaused) ?? false
+            let wasInstalled = if values.contains(.areShortcutsInstalled) {
+                try values.decode(Bool.self, forKey: .areShortcutsInstalled)
+            } else {
+                true
+            }
+            self.init(areShortcutsInstalled: wasInstalled && !wasPaused)
+        case 2:
+            try self.init(areShortcutsInstalled: values.decode(Bool.self, forKey: .areShortcutsInstalled))
+        default:
+            throw SettingsError.unsupportedSchema(version)
+        }
     }
 }
 
@@ -53,13 +60,10 @@ public struct SettingsStore {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return Settings()
         }
-        let settings = try JSONDecoder().decode(Settings.self, from: data)
-        try settings.validate()
-        return settings
+        return try JSONDecoder().decode(Settings.self, from: data)
     }
 
     public func save(_ settings: Settings) throws {
-        try settings.validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         var data = try encoder.encode(settings)
