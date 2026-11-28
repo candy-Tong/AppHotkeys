@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an improvement to the four Dock shortcuts or their controls.
+description: Suggest an improvement to the Dock shortcuts or their controls.
 title: "[Feature] "
 labels: [enhancement]
 body:
@@ -14,6 +14,6 @@ body:
     id: behavior
     attributes:
       label: What behavior would help?
-      description: AppHotkeys follows the first four pinned Dock apps with Option 1–4. Describe how your suggestion improves that workflow.
+      description: AppHotkeys follows the first ten pinned Dock apps with Option 1 through 9 and Option 0. Describe how your suggestion improves that workflow.
     validations:
       required: true

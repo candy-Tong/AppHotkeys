@@ -21,7 +21,7 @@ body:
     id: reproduction
     attributes:
       label: Steps to reproduce
-      description: Include the affected key (Option 1–4), the displayed Dock slot, and any registration status from the control window.
+      description: Include the affected key (Option 1 through 9 or Option 0), the displayed Dock slot, and any registration status from the control window.
     validations:
       required: true
   - type: textarea

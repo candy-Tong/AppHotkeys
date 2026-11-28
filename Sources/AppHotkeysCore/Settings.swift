@@ -4,10 +4,26 @@ public struct Settings: Equatable, Codable {
     public private(set) var schemaVersion = 1
     public var isPaused: Bool
     public var minimizesWindows: Bool
+    public var areShortcutsInstalled: Bool
 
-    public init(isPaused: Bool = false, minimizesWindows: Bool = false) {
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, isPaused, minimizesWindows, areShortcutsInstalled
+    }
+
+    public init(isPaused: Bool = false, minimizesWindows: Bool = false, areShortcutsInstalled: Bool = true) {
         self.isPaused = isPaused
         self.minimizesWindows = minimizesWindows
+        self.areShortcutsInstalled = areShortcutsInstalled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try values.decode(Int.self, forKey: .schemaVersion)
+        isPaused = try values.decode(Bool.self, forKey: .isPaused)
+        minimizesWindows = try values.decode(Bool.self, forKey: .minimizesWindows)
+        areShortcutsInstalled = values.contains(.areShortcutsInstalled)
+            ? try values.decode(Bool.self, forKey: .areShortcutsInstalled)
+            : true
     }
 
     fileprivate func validate() throws {
