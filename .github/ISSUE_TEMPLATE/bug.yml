@@ -28,7 +28,7 @@ body:
     id: behavior
     attributes:
       label: Expected and actual behavior
-      description: For window behavior, say whether Accessibility is enabled for AppHotkeys.
+      description: For window behavior or login startup, include the corresponding status under Permissions in the control panel and in macOS system settings.
     validations:
       required: true
   - type: textarea

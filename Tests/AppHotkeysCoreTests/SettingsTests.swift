@@ -37,32 +37,36 @@ struct DockShortcutTests {
 }
 
 struct SettingsTests {
-    @Test func defaultSettingsEnableShortcutsWithoutMinimizingWindows() throws {
+    @Test func defaultSettingsEnableShortcuts() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let settings = try SettingsStore(file: file).load()
         #expect(settings.areShortcutsInstalled)
-        #expect(!settings.isPaused)
-        #expect(!settings.minimizesWindows)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
-    @Test func existingSettingsKeepShortcutsInstalledAndPreservePriorOptions() throws {
-        let data = Data(#"{"schemaVersion":1,"minimizesWindows":true,"isPaused":true}"#.utf8)
-        let settings = try JSONDecoder().decode(Settings.self, from: data)
-        #expect(settings.schemaVersion == 1)
-        #expect(settings.areShortcutsInstalled)
-        #expect(settings.isPaused)
-        #expect(settings.minimizesWindows)
+    @Test func priorSettingsPreserveTheUsersRegistrationChoice() throws {
+        let examples = [
+            (#"{"schemaVersion":1,"minimizesWindows":false,"isPaused":false}"#, true),
+            (#"{"schemaVersion":1,"minimizesWindows":true,"isPaused":true,"areShortcutsInstalled":true}"#, false),
+            (#"{"schemaVersion":1,"minimizesWindows":false,"isPaused":false,"areShortcutsInstalled":false}"#, false),
+        ]
+        for (json, installed) in examples {
+            let settings = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
+            #expect(settings.schemaVersion == 2)
+            #expect(settings.areShortcutsInstalled == installed)
+        }
     }
 
-    @Test func storeCreatesDirectoriesAndRoundTripsGlobalPreferences() throws {
+    @Test func storeCreatesDirectoriesAndRoundTripsOnlyTheRegistrationChoice() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("preferences", isDirectory: true).appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
-        let removed = Settings(isPaused: true, minimizesWindows: true, areShortcutsInstalled: false)
+        let removed = Settings(areShortcutsInstalled: false)
         try store.save(removed)
         #expect(try store.load() == removed)
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        #expect(Set(saved.keys) == ["schemaVersion", "areShortcutsInstalled"])
 
         var reinstalled = removed
         reinstalled.areShortcutsInstalled = true
@@ -77,7 +81,8 @@ struct SettingsTests {
         let file = folder.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         let invalidContents = [
-            #"{"schemaVersion":2,"minimizesWindows":false,"isPaused":false}"#,
+            #"{"schemaVersion":3,"areShortcutsInstalled":true}"#,
+            #"{"schemaVersion":2}"#,
             #"{"schemaVersion":1,"minimizesWindows":false,"isPaused":false,"areShortcutsInstalled":null}"#,
             "not valid JSON",
         ]

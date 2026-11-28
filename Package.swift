@@ -7,7 +7,8 @@ let package = Package(
     products: [.executable(name: "AppHotkeys", targets: ["AppHotkeys"])],
     targets: [
         .target(name: "AppHotkeysCore"),
-        .executableTarget(name: "AppHotkeys", dependencies: ["AppHotkeysCore"]),
+        .target(name: "LegacyLoginItems", linkerSettings: [.linkedFramework("CoreServices")]),
+        .executableTarget(name: "AppHotkeys", dependencies: ["AppHotkeysCore", "LegacyLoginItems"]),
         .testTarget(name: "AppHotkeysCoreTests", dependencies: ["AppHotkeysCore"]),
     ]
 )

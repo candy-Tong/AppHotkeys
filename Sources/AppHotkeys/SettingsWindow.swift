@@ -7,17 +7,16 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let summary = NSTextField(labelWithString: "")
     private let feedback = NSTextField(wrappingLabelWithString: "")
     private let installationButton = NSButton()
-    private let pauseSwitch = NSSwitch()
-    private let minimizeSwitch = NSSwitch()
-    private let accessibilityStatus = NSTextField(wrappingLabelWithString: "")
+    private let accessibilityStatus = PermissionStatusBadge()
+    private let accessibilityDetail = NSTextField(wrappingLabelWithString: "")
     private let accessibilityButton = NSButton()
-    private let loginStatus = NSTextField(wrappingLabelWithString: "")
-    private let loginSwitch = NSSwitch()
-    private let loginSettingsButton = NSButton()
+    private let loginStatus = PermissionStatusBadge()
+    private let loginDetail = NSTextField(wrappingLabelWithString: "")
+    private let loginButton = NSButton()
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
-        let window = NSWindow(
+        let window = MenuBarSettingsWindow(
             contentRect: NSRect(x: 0, y: 0, width: 790, height: 688),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -26,6 +25,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = "AppHotkeys"
         window.contentMinSize = NSSize(width: 744, height: 480)
+        window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("AppHotkeysDockWindow")
@@ -54,45 +54,36 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             readyCount += status.ready ? 1 : 0
             registrationIssue = registrationIssue ?? (status.attention ? status.help : nil)
         }
-        if !installed {
-            summary.stringValue = "Uninstalled"
-        } else if coordinator.isPaused {
-            summary.stringValue = "Paused"
-        } else {
-            summary.stringValue = "\(readyCount) of \(slots.count) ready"
-        }
-        pauseSwitch.isEnabled = installed
-        pauseSwitch.state = installed && coordinator.isPaused ? .on : .off
+        summary.stringValue = installed ? "\(readyCount) of \(slots.count) ready" : "Uninstalled"
         installationButton.title = installed ? "Uninstall Shortcuts" : "Install Shortcuts"
         installationButton.setAccessibilityHelp(installed
             ? "Release all ten global shortcuts until you install them again."
             : "Register all ten global shortcuts and turn them on.")
-        minimizeSwitch.state = coordinator.minimizesWindows ? .on : .off
-
         let trusted = coordinator.isAccessibilityTrusted
-        if !coordinator.minimizesWindows {
-            accessibilityStatus.stringValue = "Allow a second press to minimize or restore app windows."
-        } else if trusted {
-            accessibilityStatus.stringValue = "Accessibility granted. Press again to minimize or restore app windows."
-        } else {
-            accessibilityStatus.stringValue = "Repeat presses hide the app until you grant Accessibility access for minimizing and restoring windows."
-        }
-        accessibilityButton.isHidden = !coordinator.minimizesWindows || trusted
+        accessibilityStatus.setReady(trusted)
+        accessibilityDetail.stringValue = trusted
+            ? "Press the shortcut again to minimize or restore the app’s windows."
+            : "Allow Accessibility to minimize windows. Until then, pressing the shortcut again hides the app."
+        accessibilityButton.isHidden = trusted
 
         let status = coordinator.loginStatus
+        loginStatus.setReady(status == .enabled)
         switch status {
         case .enabled:
-            loginStatus.stringValue = "AppHotkeys starts when you log in."
+            loginDetail.stringValue = "AppHotkeys opens in the menu bar when you log in."
         case .disabled:
-            loginStatus.stringValue = "Start AppHotkeys when you log in."
+            loginDetail.stringValue = coordinator.loginRegistrationError
+                ? "Finish enabling startup in Login Items."
+                : "Open AppHotkeys automatically when you log in."
         case .requiresApproval:
-            loginStatus.stringValue = "Approve AppHotkeys in Login Items to start it automatically."
+            loginDetail.stringValue = "Approve AppHotkeys in Login Items to start it automatically."
         case .manual:
-            loginStatus.stringValue = "Add AppHotkeys in Users & Groups → Login Items."
+            loginDetail.stringValue = "Add AppHotkeys in Login Items to start it automatically."
         }
-        loginSwitch.state = status == .enabled || status == .requiresApproval ? .on : .off
-        loginSwitch.isHidden = status == .manual
-        loginSettingsButton.isHidden = status != .manual && status != .requiresApproval
+        loginButton.title = status == .disabled && !coordinator.loginRegistrationError
+            ? "Enable Login Startup…"
+            : "Open Login Items…"
+        loginButton.isHidden = status == .enabled
 
         let issue = coordinator.configurationError ?? registrationIssue
         let shortcutNote = installed
@@ -108,8 +99,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         window.contentView = root
         let header = makeHeader()
         let dock = makeDockPanel()
-        let options = makeOptionsPanel()
-        let body = NSStackView(views: [dock, options])
+        let permissions = makePermissionsPanel()
+        let body = NSStackView(views: [dock, permissions])
         body.alignment = .height
         body.spacing = 16
         [header, body].forEach { view in
@@ -117,7 +108,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            options.widthAnchor.constraint(equalToConstant: 239),
+            permissions.widthAnchor.constraint(equalToConstant: 239),
             dock.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -255),
             header.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
@@ -145,16 +136,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let subtitle = label("Press ⌥1–⌥9 or ⌥0 to open the first ten pinned apps.", color: .secondaryLabelColor)
         let titles = verticalStack([title, subtitle], spacing: 4)
 
-        pauseSwitch.target = self
-        pauseSwitch.action = #selector(togglePause(_:))
-        pauseSwitch.setAccessibilityLabel("Pause shortcuts")
-        let pauseLabel = label("Pause shortcuts", weight: .medium)
-        pauseLabel.setAccessibilityElement(false)
-        let pause = NSStackView(views: [pauseLabel, pauseSwitch])
-        pause.spacing = 8
-        pause.alignment = .centerY
-
-        let header = NSStackView(views: [icon, titles, flexibleSpace(), pause])
+        configure(installationButton, title: "Uninstall Shortcuts", action: #selector(toggleShortcutInstallation(_:)))
+        let header = NSStackView(views: [icon, titles, flexibleSpace(), installationButton])
         header.alignment = .centerY
         header.spacing = 12
         return header
@@ -175,13 +158,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         feedback.preferredMaxLayoutWidth = 382
         feedback.maximumNumberOfLines = 3
         feedback.lineBreakMode = .byTruncatingTail
-        feedback.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        configure(installationButton, title: "Uninstall Shortcuts", action: #selector(toggleShortcutInstallation(_:)))
-        let footer = NSStackView(views: [feedback, flexibleSpace(), installationButton])
-        footer.alignment = .centerY
-        footer.spacing = 8
         let content = verticalStack([], spacing: 8)
-        [header, subtitle, separator(), rows, separator(), footer].forEach { addFullWidth($0, to: content) }
+        [header, subtitle, separator(), rows, separator(), feedback].forEach { addFullWidth($0, to: content) }
         content.setCustomSpacing(11, after: subtitle)
         content.setCustomSpacing(3, after: rows)
         pinTop(content, in: panel, fillsHeight: true)
@@ -220,82 +198,59 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         return scroll
     }
 
-    private func makeOptionsPanel() -> NSView {
+    private func makePermissionsPanel() -> NSView {
         let panel = SettingsPanel()
-        let title = label("Settings", size: 17, weight: .semibold)
+        let title = label("Permissions", size: 17, weight: .semibold)
         let wrapper = verticalStack([title], spacing: 12)
         pinTop(wrapper, in: panel)
 
-        accessibilityStatus.textColor = .secondaryLabelColor
-        accessibilityStatus.font = .systemFont(ofSize: 12)
-        configure(accessibilityButton, title: "Open Accessibility Settings…", action: #selector(openAccessibilitySettings(_:)))
-        minimizeSwitch.target = self
-        minimizeSwitch.action = #selector(toggleMinimize(_:))
-        minimizeSwitch.setAccessibilityLabel("Minimize on repeat")
-        let permission = optionsSection(
-            title: "Minimize on repeat",
+        configure(accessibilityButton, title: "Allow Accessibility…", action: #selector(requestAccessibility(_:)))
+        let accessibility = permissionSection(
+            title: "Accessibility",
             symbolName: "macwindow",
-            body: accessibilityStatus,
-            button: accessibilityButton,
-            control: minimizeSwitch
+            status: accessibilityStatus,
+            detail: accessibilityDetail,
+            button: accessibilityButton
         )
 
-        loginStatus.textColor = .secondaryLabelColor
-        loginStatus.font = .systemFont(ofSize: 12)
-        configure(loginSettingsButton, title: "Open Login Items…", action: #selector(openLoginSettings(_:)))
-        loginSwitch.target = self
-        loginSwitch.action = #selector(toggleLaunchAtLogin(_:))
-        loginSwitch.setAccessibilityLabel("Open at login")
-        let startup = optionsSection(
-            title: "Open at login",
+        configure(loginButton, title: "Enable Login Startup…", action: #selector(requestLoginStartup(_:)))
+        let startup = permissionSection(
+            title: "Login startup",
             symbolName: "power",
-            body: loginStatus,
-            button: loginSettingsButton,
-            control: loginSwitch
+            status: loginStatus,
+            detail: loginDetail,
+            button: loginButton
         )
 
-        [separator(), permission, separator(), startup].forEach { addFullWidth($0, to: wrapper) }
+        [separator(), accessibility, separator(), startup].forEach { addFullWidth($0, to: wrapper) }
         return panel
     }
 
-    private func optionsSection(title: String, symbolName: String, body: NSTextField, button: NSButton, control: NSView) -> NSView {
+    private func permissionSection(title: String, symbolName: String, status: PermissionStatusBadge, detail: NSTextField, button: NSButton) -> NSView {
         let caption = label(title, weight: .semibold)
-        let header = NSStackView(views: [symbol(symbolName, size: 13, color: .controlAccentColor), caption, flexibleSpace(), control])
+        let header = NSStackView(views: [symbol(symbolName, size: 13, color: .controlAccentColor), caption, flexibleSpace(), status])
         header.spacing = 5
         header.alignment = .centerY
-        body.preferredMaxLayoutWidth = 211
+        detail.textColor = .secondaryLabelColor
+        detail.font = .systemFont(ofSize: 12)
+        detail.preferredMaxLayoutWidth = 211
         let section = verticalStack([], spacing: 7)
         addFullWidth(header, to: section)
-        addFullWidth(body, to: section)
+        addFullWidth(detail, to: section)
         section.addArrangedSubview(button)
         return section
     }
 
-    @objc private func togglePause(_ sender: NSSwitch) {
-        coordinator?.setPaused(sender.state == .on)
-        refresh()
-    }
-
-    @objc private func toggleMinimize(_ sender: NSSwitch) {
+    @objc private func requestLoginStartup(_ sender: Any?) {
         do {
-            try coordinator?.setMinimizesWindows(sender.state == .on)
+            try coordinator?.requestLoginStartup()
         } catch {
             showSettingsError(error)
         }
         refresh()
     }
 
-    @objc private func toggleLaunchAtLogin(_ sender: NSSwitch) {
-        do {
-            try coordinator?.setLaunchAtLogin(sender.state == .on)
-        } catch {
-            showSettingsError(error)
-        }
-        refresh()
-    }
-
-    @objc private func openAccessibilitySettings(_ sender: Any?) { coordinator?.openAccessibilitySettings() }
-    @objc private func openLoginSettings(_ sender: Any?) { coordinator?.openLoginSettings() }
+    @objc private func requestAccessibility(_ sender: Any?) { coordinator?.requestAccessibility() }
 
     @objc private func toggleShortcutInstallation(_ sender: Any?) {
         guard let coordinator else { return }
@@ -320,6 +275,39 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 }
 
+private final class MenuBarSettingsWindow: NSWindow {
+    // Reuse the close flow so the settings window never creates a minimized Dock tile.
+    override func miniaturize(_ sender: Any?) { performClose(sender) }
+
+    override func performMiniaturize(_ sender: Any?) { miniaturize(sender) }
+}
+
+private final class PermissionStatusBadge: NSStackView {
+    private let stateIcon = NSImageView()
+    private let stateLabel = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        alignment = .centerY
+        spacing = 4
+        stateIcon.setAccessibilityElement(false)
+        stateIcon.widthAnchor.constraint(equalToConstant: 13).isActive = true
+        stateIcon.heightAnchor.constraint(equalToConstant: 13).isActive = true
+        stateLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        stateLabel.textColor = .secondaryLabelColor
+        addArrangedSubview(stateIcon)
+        addArrangedSubview(stateLabel)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func setReady(_ ready: Bool) {
+        stateLabel.stringValue = ready ? "OK" : "Needed"
+        stateIcon.image = symbolImage(ready ? "checkmark.circle.fill" : "exclamationmark.circle", size: 12)
+        stateIcon.contentTintColor = ready ? .systemGreen : .systemOrange
+    }
+}
+
 private struct SlotStatus: Equatable {
     let title: String
     let help: String
@@ -335,8 +323,8 @@ private struct SlotStatus: Equatable {
             self.init("Empty slot", "Pin more apps in the Dock to use this shortcut.", "circle.dashed")
         case .uninstalled:
             self.init("Uninstalled", "Install shortcuts to register this combination.", "circle.dashed")
-        case .paused:
-            self.init("Paused", "Resume shortcuts to use this combination.", "pause.circle")
+        case .unavailable:
+            self.init("Unavailable", "Check the message in the AppHotkeys control panel.", "exclamationmark.circle", attention: true)
         case .conflict:
             self.init("In use", "Another app is using a fixed shortcut. Change its shortcut or quit that app.", "exclamationmark.circle", attention: true)
         case .error(-9868):

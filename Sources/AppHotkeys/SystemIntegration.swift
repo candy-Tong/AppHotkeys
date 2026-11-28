@@ -2,12 +2,11 @@ import AppHotkeysCore
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
-import ServiceManagement
 
 enum BindingStatus: Equatable {
     case active
-    case paused
     case uninstalled
+    case unavailable
     case conflict
     case error(Int32)
 }
@@ -30,11 +29,7 @@ final class GlobalHotkeys {
         stop()
     }
 
-    func apply(paused: Bool) -> [Int: BindingStatus] {
-        if paused {
-            unregisterAll()
-            return Dictionary(uniqueKeysWithValues: DockShortcut.all.map { ($0.id, .paused) })
-        }
+    func registerAll() -> [Int: BindingStatus] {
         let handlerStatus = installHandlerIfNeeded()
         var statuses: [Int: BindingStatus] = [:]
         for shortcut in DockShortcut.all {
@@ -115,43 +110,6 @@ final class GlobalHotkeys {
     }
 }
 
-enum LoginStatus {
-    case enabled
-    case disabled
-    case requiresApproval
-    case manual
-}
-
-enum LoginIntegration {
-    static var status: LoginStatus {
-        guard #available(macOS 13, *) else { return .manual }
-        switch SMAppService.mainApp.status {
-        case .enabled: return .enabled
-        case .requiresApproval: return .requiresApproval
-        case .notRegistered, .notFound: return .disabled
-        @unknown default: return .manual
-        }
-    }
-
-    static func setEnabled(_ enabled: Bool) throws {
-        guard #available(macOS 13, *) else { throw SystemIntegrationError.manualLoginItem }
-        let service = SMAppService.mainApp
-        if enabled, service.status == .notRegistered || service.status == .notFound {
-            try service.register()
-        } else if !enabled, service.status == .enabled || service.status == .requiresApproval {
-            try service.unregister()
-        }
-    }
-
-    static func openSettings() {
-        if #available(macOS 13, *) {
-            SMAppService.openSystemSettingsLoginItems()
-        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.users") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-}
-
 enum ApplicationIntegration {
     private struct WindowState {
         var visible: [AXUIElement] = []
@@ -187,6 +145,11 @@ enum ApplicationIntegration {
         AXIsProcessTrusted()
     }
 
+    static func requestAccessibilityPrompt() {
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+    }
+
     static func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
@@ -194,7 +157,7 @@ enum ApplicationIntegration {
     }
 
     /// Call on the main thread. Asynchronous workspace and accessibility results return to that thread.
-    static func activate(_ url: URL, minimizesWindows: Bool, completion: @escaping (Result<Void, Error>) -> Void) {
+    static func activate(_ url: URL, onAccessibilityNeeded: () -> Void, completion: @escaping (Result<Void, Error>) -> Void) {
         let workspace = NSWorkspace.shared
         let path = url.resolvingSymlinksInPath().path
         guard let app = workspace.runningApplications.first(where: {
@@ -204,16 +167,13 @@ enum ApplicationIntegration {
             return
         }
 
-        guard minimizesWindows else {
-            focus(app, url: url, completion: completion)
-            return
-        }
-
         let isFrontmost = workspace.frontmostApplication?.processIdentifier == app.processIdentifier
         let shouldToggle = isFrontmost && !app.isHidden
         if !isAccessibilityTrusted {
             if shouldToggle {
-                completion(app.hide() ? .success(()) : .failure(SystemIntegrationError.cannotHide))
+                let hidden = app.hide()
+                onAccessibilityNeeded()
+                completion(hidden ? .success(()) : .failure(SystemIntegrationError.cannotHide))
             } else {
                 focus(app, url: url, completion: completion)
             }
@@ -329,7 +289,6 @@ enum ApplicationIntegration {
 }
 
 private enum SystemIntegrationError: LocalizedError {
-    case manualLoginItem
     case cannotOpen
     case cannotHide
     case cannotReadWindows(Int32)
@@ -337,7 +296,6 @@ private enum SystemIntegrationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .manualLoginItem: return "Add AppHotkeys manually in System Preferences → Users & Groups → Login Items."
         case .cannotOpen: return "macOS could not open the selected application."
         case .cannotHide: return "The selected application could not be hidden."
         case let .cannotReadWindows(code): return "The selected application’s windows could not be read (\(code))."

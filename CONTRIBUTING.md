@@ -10,10 +10,18 @@ Fork and clone the repository. Automated tests use Swift Testing and require a S
 ./scripts/test.sh
 ./scripts/build-app.sh
 ./scripts/verify-app.sh dist/AppHotkeys.app
-open dist/AppHotkeys.app
 ```
 
 The build uses Swift 5.9 or later and has no external Swift packages. Install the developer tools with `xcode-select --install` if needed. Use a macOS SDK that supports a macOS 11 deployment target, such as the SDK in Xcode 16.4. Local bundles use an ad hoc signature. [Apple SDK and system requirements](https://developer.apple.com/xcode/system-requirements/)
+
+Open a development build with its own shortcut settings and login changes disabled.
+
+```sh
+preview_settings=$(mktemp -d "${TMPDIR:-/tmp}/apphotkeys-settings.XXXXXX")
+open -n dist/AppHotkeys.app --args --settings-directory "$preview_settings" --show-settings
+```
+
+The preview reads the login status for its bundle and registers the global shortcuts. Run a single instance when testing shortcut combinations, or use a separate macOS account. For login registration and opt-out tests, launch the installed bundle normally in a test account.
 
 Use the [manual test plan](docs/testing.md) for behavior that depends on a desktop session, such as actual global-key registration, Dock changes, accessibility consent, and login items. We especially welcome results from macOS 11–12 on Intel and Apple silicon. Include the macOS version, architecture, keyboard layout, commit, and the cases you ran.
 
