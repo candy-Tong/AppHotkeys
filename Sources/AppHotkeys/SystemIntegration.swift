@@ -7,6 +7,7 @@ import ServiceManagement
 enum BindingStatus: Equatable {
     case active
     case paused
+    case uninstalled
     case conflict
     case error(Int32)
 }

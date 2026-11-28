@@ -1,10 +1,8 @@
 # Changelog
 
-## 0.1.0
+## 0.2.0
 
-First public source preview.
-
-- Open or switch to the first four pinned Dock apps with ⌥1 through ⌥4. The targets follow the current Dock order automatically.
-- View the four targets in the control window and pause or resume the keys together from the menu bar.
-- Optionally minimize and restore windows with macOS Accessibility permission, and open the app at login.
-- Build a Universal app targeting macOS 11 or later.
+- Use ⌥1 through ⌥9 for the first nine pinned Dock apps and ⌥0 for the tenth. All ten shortcuts are enabled by default on a fresh install.
+- View all ten slots in the control window. Dock changes still update their targets automatically.
+- Uninstall or reinstall all shortcuts from the control window. The uninstall choice persists across app launches.
+- Download a prebuilt Universal app for Apple silicon or Intel, targeting macOS 11 or later.

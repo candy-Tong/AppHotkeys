@@ -3,10 +3,10 @@ import AppHotkeysCore
 
 final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private weak var coordinator: AppCoordinator?
-    private let slots = (1...4).map(DockSlotRow.init(position:))
+    private let slots = DockShortcut.all.map(DockSlotRow.init(shortcut:))
     private let summary = NSTextField(labelWithString: "")
     private let feedback = NSTextField(wrappingLabelWithString: "")
-    private let migrationGuideButton = NSButton()
+    private let installationButton = NSButton()
     private let pauseSwitch = NSSwitch()
     private let minimizeSwitch = NSSwitch()
     private let accessibilityStatus = NSTextField(wrappingLabelWithString: "")
@@ -18,7 +18,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 790, height: 490),
+            contentRect: NSRect(x: 0, y: 0, width: 790, height: 688),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -41,26 +41,32 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     func refresh() {
         guard let coordinator else { return }
-        let legacyRunning = coordinator.legacyAgentRunning
+        let installed = coordinator.areShortcutsInstalled
         var readyCount = 0
         var registrationIssue: String?
         for (slot, binding) in zip(slots, coordinator.bindings) {
             let application = coordinator.resolvedApp(for: binding)
             let status = SlotStatus(
                 registration: coordinator.status(for: binding.id),
-                hasApplication: application != nil,
-                waitingForLegacyApp: legacyRunning && !coordinator.isPaused
+                hasApplication: application != nil
             )
             slot.update(application: application, status: status)
             readyCount += status.ready ? 1 : 0
             registrationIssue = registrationIssue ?? (status.attention ? status.help : nil)
         }
-        if coordinator.isPaused {
+        if !installed {
+            summary.stringValue = "Uninstalled"
+        } else if coordinator.isPaused {
             summary.stringValue = "Paused"
         } else {
-            summary.stringValue = legacyRunning ? "Waiting" : "\(readyCount) of \(slots.count) ready"
+            summary.stringValue = "\(readyCount) of \(slots.count) ready"
         }
-        pauseSwitch.state = coordinator.isPaused ? .on : .off
+        pauseSwitch.isEnabled = installed
+        pauseSwitch.state = installed && coordinator.isPaused ? .on : .off
+        installationButton.title = installed ? "Uninstall Shortcuts" : "Install Shortcuts"
+        installationButton.setAccessibilityHelp(installed
+            ? "Release all ten global shortcuts until you install them again."
+            : "Register all ten global shortcuts and turn them on.")
         minimizeSwitch.state = coordinator.minimizesWindows ? .on : .off
 
         let trusted = coordinator.isAccessibilityTrusted
@@ -88,12 +94,13 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         loginSwitch.isHidden = status == .manual
         loginSettingsButton.isHidden = status != .manual && status != .requiresApproval
 
-        let legacyIssue = legacyRunning ? "Stop the previous AppHotkeys login agent to use these shortcuts." : nil
-        let issue = coordinator.configurationError ?? legacyIssue ?? registrationIssue
-        feedback.stringValue = issue ?? "While active, ⌥1–⌥4 are reserved globally."
+        let issue = coordinator.configurationError ?? registrationIssue
+        let shortcutNote = installed
+            ? "While active, ⌥1–⌥9 and ⌥0 are reserved globally."
+            : "AppHotkeys has released all ten combinations."
+        feedback.stringValue = issue ?? shortcutNote
         feedback.toolTip = feedback.stringValue
         feedback.textColor = issue == nil ? .secondaryLabelColor : .labelColor
-        migrationGuideButton.isHidden = !legacyRunning
     }
 
     private func buildLayout(in window: NSWindow) {
@@ -135,7 +142,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         ])
 
         let title = label("Dock shortcuts", size: 24, weight: .semibold)
-        let subtitle = label("Press ⌥1–⌥4 to open the first four pinned apps.", color: .secondaryLabelColor)
+        let subtitle = label("Press ⌥1–⌥9 or ⌥0 to open the first ten pinned apps.", color: .secondaryLabelColor)
         let titles = verticalStack([title, subtitle], spacing: 4)
 
         pauseSwitch.target = self
@@ -162,28 +169,55 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         header.alignment = .centerY
         let subtitle = label("Updates when you rearrange pinned apps in the Dock.", size: 12, color: .secondaryLabelColor)
 
-        let rows = verticalStack([], spacing: 0)
-        for slot in slots {
-            if !rows.arrangedSubviews.isEmpty { addFullWidth(separator(), to: rows) }
-            addFullWidth(slot, to: rows)
-            slot.heightAnchor.constraint(equalToConstant: 53).isActive = true
-        }
+        let rows = makeDockList()
 
         feedback.font = .systemFont(ofSize: 12)
         feedback.preferredMaxLayoutWidth = 382
         feedback.maximumNumberOfLines = 3
         feedback.lineBreakMode = .byTruncatingTail
         feedback.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        configure(migrationGuideButton, title: "Migration Guide…", action: #selector(openMigrationGuide(_:)))
-        let footer = NSStackView(views: [feedback, flexibleSpace(), migrationGuideButton])
-        footer.alignment = .top
+        configure(installationButton, title: "Uninstall Shortcuts", action: #selector(toggleShortcutInstallation(_:)))
+        let footer = NSStackView(views: [feedback, flexibleSpace(), installationButton])
+        footer.alignment = .centerY
         footer.spacing = 8
         let content = verticalStack([], spacing: 8)
         [header, subtitle, separator(), rows, separator(), footer].forEach { addFullWidth($0, to: content) }
         content.setCustomSpacing(11, after: subtitle)
         content.setCustomSpacing(3, after: rows)
-        pinTop(content, in: panel)
+        pinTop(content, in: panel, fillsHeight: true)
         return panel
+    }
+
+    private func makeDockList() -> NSScrollView {
+        let rows = verticalStack([], spacing: 0)
+        for slot in slots {
+            if !rows.arrangedSubviews.isEmpty { addFullWidth(separator(), to: rows) }
+            addFullWidth(slot, to: rows)
+            slot.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        }
+
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.setAccessibilityLabel("Dock positions")
+        scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+        scroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+
+        let document = DockListDocument()
+        scroll.documentView = document
+        document.translatesAutoresizingMaskIntoConstraints = false
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(rows)
+        NSLayoutConstraint.activate([
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            rows.topAnchor.constraint(equalTo: document.topAnchor),
+            rows.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -8),
+            rows.bottomAnchor.constraint(equalTo: document.bottomAnchor)
+        ])
+        return scroll
     }
 
     private func makeOptionsPanel() -> NSView {
@@ -263,10 +297,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     @objc private func openAccessibilitySettings(_ sender: Any?) { coordinator?.openAccessibilitySettings() }
     @objc private func openLoginSettings(_ sender: Any?) { coordinator?.openLoginSettings() }
 
-    @objc private func openMigrationGuide(_ sender: Any?) {
-        if let url = URL(string: "https://github.com/candy-Tong/AppHotkeys/blob/main/README.md#upgrading-from-the-original-script") {
-            NSWorkspace.shared.open(url)
+    @objc private func toggleShortcutInstallation(_ sender: Any?) {
+        guard let coordinator else { return }
+        do {
+            try coordinator.setShortcutsInstalled(!coordinator.areShortcutsInstalled)
+        } catch {
+            showSettingsError(error)
         }
+        refresh()
     }
 
     private func configure(_ button: NSButton, title: String, action: Selector) {
@@ -289,14 +327,14 @@ private struct SlotStatus: Equatable {
     var attention = false
     var ready = false
 
-    init(registration: BindingStatus, hasApplication: Bool, waitingForLegacyApp: Bool) {
+    init(registration: BindingStatus, hasApplication: Bool) {
         switch registration {
         case .active where hasApplication:
             self.init("Ready", "The shortcut is registered and its Dock position has an app.", "checkmark.circle.fill", ready: true)
         case .active:
             self.init("Empty slot", "Pin more apps in the Dock to use this shortcut.", "circle.dashed")
-        case .paused where waitingForLegacyApp:
-            self.init("Waiting", "Stop the previous AppHotkeys to use this shortcut.", "hourglass", attention: true)
+        case .uninstalled:
+            self.init("Uninstalled", "Install shortcuts to register this combination.", "circle.dashed")
         case .paused:
             self.init("Paused", "Resume shortcuts to use this combination.", "pause.circle")
         case .conflict:
@@ -317,6 +355,10 @@ private struct SlotStatus: Equatable {
     }
 }
 
+private final class DockListDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
 private final class DockSlotRow: NSView {
     private let icon = NSImageView()
     private let appName = NSTextField(labelWithString: "No pinned app")
@@ -325,11 +367,14 @@ private final class DockSlotRow: NSView {
     private var displayedApplication: URL?
     private var displayedStatus: SlotStatus?
 
-    init(position: Int) {
+    init(shortcut: DockShortcut) {
         super.init(frame: .zero)
-        let key = label("⌥\(position)", size: 16, weight: .semibold)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Option \(shortcut.digit), Dock position \(shortcut.position)")
+        let key = label(shortcut.display, size: 16, weight: .semibold)
         key.font = .monospacedSystemFont(ofSize: 16, weight: .semibold)
-        key.setAccessibilityLabel("Option \(position)")
+        key.setAccessibilityElement(false)
         let keycap = SettingsPanel(accent: true)
         key.translatesAutoresizingMaskIntoConstraints = false
         keycap.addSubview(key)
@@ -350,7 +395,8 @@ private final class DockSlotRow: NSView {
         appName.font = .systemFont(ofSize: 13, weight: .semibold)
         appName.lineBreakMode = .byTruncatingTail
         appName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let positionLabel = label("Dock position \(position)", size: 11, color: .secondaryLabelColor)
+        let positionLabel = label("Dock position \(shortcut.position)", size: 11, color: .secondaryLabelColor)
+        positionLabel.setAccessibilityElement(false)
         let appLabels = verticalStack([appName, positionLabel], spacing: 2)
         let target = NSStackView(views: [icon, appLabels])
         target.spacing = 8
@@ -481,13 +527,15 @@ private func separator() -> NSBox {
     return line
 }
 
-private func pinTop(_ view: NSView, in container: NSView) {
+private func pinTop(_ view: NSView, in container: NSView, fillsHeight: Bool = false) {
     view.translatesAutoresizingMaskIntoConstraints = false
     container.addSubview(view)
     NSLayoutConstraint.activate([
         view.topAnchor.constraint(equalTo: container.topAnchor, constant: 15),
         view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
         view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-        view.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -15)
+        fillsHeight
+            ? view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -15)
+            : view.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -15)
     ])
 }

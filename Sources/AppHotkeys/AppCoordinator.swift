@@ -2,7 +2,6 @@ import AppHotkeysCore
 import AppKit
 
 final class AppCoordinator: NSObject, NSApplicationDelegate {
-    private static let legacyBundleID = "com.candy.apphotkeys"
     private let store: SettingsStore
     private var settings = Settings()
     private var statuses: [Int: BindingStatus] = [:]
@@ -15,8 +14,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     private(set) var configurationError: String?
     private(set) var dockApps: [URL] = []
-    private(set) var legacyAgentRunning = false
     let bindings = DockShortcut.all
+    var areShortcutsInstalled: Bool { settings.areShortcutsInstalled }
     var isPaused: Bool { settings.isPaused }
     var minimizesWindows: Bool { settings.minimizesWindows }
     var isAccessibilityTrusted: Bool { ApplicationIntegration.isAccessibilityTrusted }
@@ -31,11 +30,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureMenuBar()
-        let workspaceNotifications = NSWorkspace.shared.notificationCenter
-        for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            workspaceNotifications.addObserver(self, selector: #selector(workspaceApplicationChanged(_:)),
-                                               name: event, object: nil)
-        }
         loadSettings()
         updateRegistrations()
         let defaults = UserDefaults.standard
@@ -63,7 +57,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         hotkeys.stop()
     }
 
-    func status(for id: Int) -> BindingStatus { statuses[id] ?? .paused }
+    func status(for id: Int) -> BindingStatus {
+        areShortcutsInstalled ? statuses[id] ?? .paused : .uninstalled
+    }
 
     func resolvedApp(for binding: DockShortcut) -> URL? {
         ApplicationIntegration.resolve(binding, dockApps: dockApps)
@@ -76,6 +72,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     func setPaused(_ paused: Bool) {
+        guard areShortcutsInstalled else { return }
         var next = settings
         next.isPaused = paused
         do {
@@ -84,6 +81,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             NSApp.presentError(error)
             settingsWindow?.refresh()
         }
+    }
+
+    func setShortcutsInstalled(_ installed: Bool) throws {
+        var next = settings
+        next.areShortcutsInstalled = installed
+        if installed { next.isPaused = false }
+        try commit(next)
     }
 
     func setMinimizesWindows(_ value: Bool) throws {
@@ -148,13 +152,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     @objc private func settingsClosed(_ notification: Notification) { stopDockMonitoring() }
 
-    @objc private func workspaceApplicationChanged(_ notification: Notification) {
-        let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        if application?.bundleIdentifier == Self.legacyBundleID {
-            refreshEnvironment()
-        }
-    }
-
     private func stopDockMonitoring() {
         dockTimer?.invalidate()
         dockTimer = nil
@@ -181,8 +178,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     private func updateRegistrations() {
-        legacyAgentRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.legacyBundleID).isEmpty
-        statuses = hotkeys.apply(paused: isPaused || configurationError != nil || legacyAgentRunning)
+        if areShortcutsInstalled {
+            statuses = hotkeys.apply(paused: isPaused || configurationError != nil)
+        } else {
+            hotkeys.stop()
+            statuses.removeAll()
+        }
         updateMenuBar()
     }
 
@@ -201,7 +202,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     private func updateMenuBar() {
         guard let item = statusItem else { return }
-        let inactive = isPaused || configurationError != nil || legacyAgentRunning
+        let inactive = !areShortcutsInstalled || isPaused || configurationError != nil
         let label = inactive ? "AppHotkeys, shortcuts inactive" : "AppHotkeys"
         let symbol = inactive ? "pause.circle" : "option"
         if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) {
@@ -215,7 +216,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         item.button?.setAccessibilityLabel(label)
         let menu = NSMenu()
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: "").target = self
-        menu.addItem(withTitle: isPaused ? "Resume Shortcuts" : "Pause Shortcuts", action: #selector(togglePaused), keyEquivalent: "").target = self
+        if areShortcutsInstalled {
+            menu.addItem(withTitle: isPaused ? "Resume Shortcuts" : "Pause Shortcuts", action: #selector(togglePaused), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit AppHotkeys", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
         item.menu = menu
